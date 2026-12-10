@@ -6577,13 +6577,21 @@ std::string GCode::extrude_loop(ExtrusionLoop loop, std::string description, dou
     // or randomize if requested
     Point last_pos = this->last_pos();
     bool  satisfy_scarf_seam_angle_threshold = false;
+    // Handy Slicer: smooth inner -> outer wall transition (lane change) for the wall printed just before the outer wall
+    bool  lane_on = false;
+    Point lane_to;
+    Vec2d lane_dir(1., 0.);
+    const double lane_len = std::max(0., m_config.inner_outer_transition_length.value);
     if (!m_config.spiral_mode && description == "perimeter") {
         assert(m_layer != nullptr);
         bool is_outer_wall_first = m_config.wall_sequence == WallSequence::OuterInner;
         m_seam_placer.place_seam(m_layer, loop, is_outer_wall_first, this->last_pos(), satisfy_scarf_seam_angle_threshold);
         // Handy Slicer: staggered inner seams. The seam of an inner wall moves back (against the print direction) from the
         // outer wall seam, further for each wall in, so their bulges do not stack up behind the aligned outer seam.
-        const bool meet_outer = m_config.inner_seam_meets_outer.value && m_config.wall_sequence == WallSequence::InnerOuter;
+        // Handy Slicer: joining the last inner wall to the outer wall (meeting at its start, spiral onto it) is masked
+        // for now: the inner wall is printed all the way round, then a retraction, then the outer wall from its own seam.
+        constexpr bool kInnerOuterLinkEnabled = false;
+        const bool meet_outer = kInnerOuterLinkEnabled && m_config.inner_seam_meets_outer.value && m_config.wall_sequence == WallSequence::InnerOuter;
         if ((m_config.staggered_inner_seams.value || meet_outer) && loop.role() == erPerimeter && m_layer != nullptr) {
             const double nozzle  = EXTRUDER_CONFIG(nozzle_diameter);
             const double w_outer = m_config.outer_wall_line_width.value > 0 ? m_config.outer_wall_line_width.value : nozzle;
@@ -6620,6 +6628,16 @@ std::string GCode::extrude_loop(ExtrusionLoop loop, std::string description, dou
                     m_seam_placer.place_seam(m_layer, o, false, fp, dummy);
                     loop.split_at(o.first_point(), false);
                     met = true;
+                    // End this wall with a smooth curve out onto the outer wall's start (no scarf on it, no stop).
+                    if (lane_len > 0. && !m_config.retract_inner_to_outer_wall.value && unscale<double>(len) > 4. * lane_len && !o.paths.empty() && o.paths.front().polyline.points.size() >= 2) {
+                        const Points &op = o.paths.front().polyline.points;
+                        const Vec2d   od = (op[1] - op[0]).cast<double>();
+                        if (od.norm() > SCALED_EPSILON) {
+                            lane_on  = true;
+                            lane_to  = o.first_point();
+                            lane_dir = od.normalized();
+                        }
+                    }
                 }
             }
             // n times the offset for the n-th inner wall (one less when the first one meets the outer seam), at most half the wall
@@ -6640,6 +6658,13 @@ std::string GCode::extrude_loop(ExtrusionLoop loop, std::string description, dou
                 }
             }
         }
+        // Handy Slicer: the outer wall starts where the spiral out of the inner wall arrived
+        if (loop.role() == erExternalPerimeter && m_hs_outer_start_set) {
+            m_hs_outer_start_set = false;
+            double dd = std::numeric_limits<double>::max();
+            for (const Line &l : loop.polygon().lines()) dd = std::min(dd, l.distance_to(m_hs_outer_start));
+            if (dd < scale_(1.)) loop.split_at(m_hs_outer_start, false);
+        }
     } else
         loop.split_at(last_pos, false);
 
@@ -6658,16 +6683,17 @@ std::string GCode::extrude_loop(ExtrusionLoop loop, std::string description, dou
         //BBS: the seam has been decide, only check the seam position angle
         enable_seam_slope = satisfy_scarf_seam_angle_threshold;
     }
+    if (lane_on) enable_seam_slope = false;
 
     // clip the path to avoid the extruder to get exactly on the first point of the loop;
     // if polyline was shorter than the clipping distance we'd get a null polyline, so
     // we discard it in that case
     const double seam_gap    = scale_(EXTRUDER_CONFIG(nozzle_diameter)) * (m_config.seam_gap.value / 100);
-    const double clip_length = m_enable_loop_clipping && !enable_seam_slope ? seam_gap : 0;
+    const double clip_length = lane_on ? 0. : (m_enable_loop_clipping && !enable_seam_slope ? seam_gap : 0);
      // get paths
     ExtrusionPaths paths;
     bool set_holes_and_compensation_speed = loop.get_customize_flag() == CustomizeFlag::cfCircleCompensation && !loop.has_overhang_paths();
-    if (set_holes_and_compensation_speed && m_config.apply_scarf_seam_on_circles.value) {
+    if (set_holes_and_compensation_speed && m_config.apply_scarf_seam_on_circles.value && !lane_on) {
         enable_seam_slope = true;
     }
     loop.clip_end(clip_length, &paths);
@@ -6774,6 +6800,50 @@ std::string GCode::extrude_loop(ExtrusionLoop loop, std::string description, dou
             gcode += this->_extrude(*path, description, speed_for_path(*path), set_holes_and_compensation_speed);
         }
         set_last_scarf_seam_flag(false);
+        // Handy Slicer: the spiral out. This wall is printed all the way round; then the nozzle goes on over its start and
+        // the radius grows smoothly (smootherstep), leaving the inner wall and joining the outer wall along their tangents; the outer wall starts right there.
+        if (lane_on && !paths.empty()) {
+            const Polyline full  = loop.as_polyline();
+            const double   total = full.length();
+            const double   Ls    = std::min(scale_(lane_len), 0.5 * total);
+            const Point    startp = full.points.front();
+            const Vec2d    off   = (lane_to - startp).cast<double>();
+            const double   D     = off.norm();
+            if (full.points.size() >= 2 && Ls > SCALED_EPSILON && D > SCALED_EPSILON && D < scale_(3.)) {
+                ExtrusionPath lane = paths.back();
+                lane.polyline.points.clear();
+                lane.polyline.fitting_result.clear();
+                // the point at distance d along the loop from its start, and the direction there
+                auto at = [&full](double d, Vec2d &tan) {
+                    for (size_t k = 1; k < full.points.size(); ++k) {
+                        const Vec2d  a = full.points[k - 1].cast<double>(), b = full.points[k].cast<double>();
+                        const double sl = (b - a).norm();
+                        if (sl >= d || k + 1 == full.points.size()) {
+                            if (sl > 0) tan = (b - a) / sl;
+                            return Vec2d(a + (b - a) * (sl > 0 ? std::min(d, sl) / sl : 0.));
+                        }
+                        d -= sl;
+                    }
+                    return Vec2d(full.points.back().cast<double>());
+                };
+                const int n = std::max(4, int(std::ceil(unscale<double>(Ls) / 0.3)));
+                Vec2d tan(1., 0.);
+                for (int k = 0; k <= n; ++k) {
+                    const double t = double(k) / n;
+                    const Vec2d  q = at(t * Ls, tan);
+                    Vec2d nrm(-tan.y(), tan.x());
+                    if (nrm.dot(off) < 0) nrm = -nrm;
+                    const double g = t * t * t * (t * (6. * t - 15.) + 10.); // smootherstep: tangent (and no curvature jump) at both ends
+                    lane.polyline.points.emplace_back((q + nrm * (D * g)).cast<coord_t>());
+                }
+                lane.mm3_per_mm *= std::clamp(m_config.inner_outer_transition_flow.value, 0., 100.) / 100.;
+                gcode += "; HS_WALL_TRANSITION\n";
+                gcode += this->_extrude(lane, description, speed_for_path(paths.back()), set_holes_and_compensation_speed);
+                m_hs_outer_start_set = true;
+                m_hs_outer_start     = lane.polyline.points.back();
+                paths.push_back(std::move(lane));
+            }
+        }
     }
 
     //BBS: don't reset acceleration when printing first layer. During first layer, acceleration is always same value.
@@ -8366,7 +8436,12 @@ std::string GCode::travel_to(const Point &point, ExtrusionRole role, std::string
         if (m_config.reduce_crossing_wall && could_be_wipe_disabled && !m_last_scarf_seam_flag) m_wipe.reset_path();
 
         Point last_post_before_retract = this->last_pos();
+        const bool hs_inner_outer = m_config.retract_inner_to_outer_wall.value && m_last_processor_extrusion_role == erPerimeter && role == erExternalPerimeter;
+        if (hs_inner_outer) m_writer.set_retract_scale(1. + m_config.inner_outer_retract_extra.value / 100.);
         gcode += this->retract(false, false, lift_type);
+        m_writer.set_retract_scale(1.);
+        if (hs_inner_outer)
+            m_writer.set_unretract_limit(m_writer.filament()->retraction_length() * m_config.inner_outer_unretract.value / 100.);
         // When "Wipe while retracting" is enabled, then extruder moves to another position, and travel from this position can cross perimeters.
         // Because of it, it is necessary to call avoid crossing perimeters again with new starting point after calling retraction()
         // FIXME Lukas H.: Try to predict if this second calling of avoid crossing perimeters will be needed or not. It could save computations.
@@ -8492,6 +8567,11 @@ LiftType GCode::to_lift_type(ZHopType z_hop_types) {
 
 bool GCode::needs_retraction(const Polyline &travel, ExtrusionRole role, LiftType& lift_type)
 {
+    // Handy Slicer: last inner wall -> outer wall: always retract when asked to, however short the move
+    if (m_config.retract_inner_to_outer_wall.value && m_last_processor_extrusion_role == erPerimeter && role == erExternalPerimeter && travel.size() >= 2) {
+        lift_type = ZHopType(FILAMENT_CONFIG(z_hop_types)) == ZHopType::zhtAuto ? LiftType::SlopeLift : to_lift_type(ZHopType(FILAMENT_CONFIG(z_hop_types)));
+        return true;
+    }
     if (travel.length() < scale_(FILAMENT_CONFIG(retraction_minimum_travel))) {
         // skip retraction if the move is shorter than the configured threshold
         return false;

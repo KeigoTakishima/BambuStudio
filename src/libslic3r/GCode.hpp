@@ -616,6 +616,9 @@ private:
     Point                               m_last_pos;
     bool                                m_last_pos_defined;
     bool                                m_last_scarf_seam_flag;
+    // Handy Slicer: where the next outer wall starts, set by the spiral out of the inner wall printed just before it
+    bool                                m_hs_outer_start_set = false;
+    Point                               m_hs_outer_start;
     bool                                m_scarf_seam_start;
     std::unique_ptr<GCodeEditor>        m_gcode_editer;
     std::unique_ptr<SpiralVase>         m_spiral_vase;

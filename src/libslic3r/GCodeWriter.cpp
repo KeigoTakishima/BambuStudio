@@ -883,7 +883,7 @@ std::string GCodeWriter::retract(bool before_wipe)
     double factor = before_wipe ? filament()->retract_before_wipe() : 1.;
     assert(factor >= 0. && factor <= 1. + EPSILON);
     return this->_retract(
-        factor * filament()->retraction_length(),
+        factor * filament()->retraction_length() * m_retract_scale,
         factor * filament()->retract_restart_extra(),
         "retract"
     );
@@ -934,6 +934,10 @@ std::string GCodeWriter::unretract(float extra_retract)
     if (FLAVOR_IS(gcfMakerWare))
         gcode = "M101 ; extruder on\n";
 
+    if (m_unretract_limit >= 0.) {
+        filament()->limit_retracted(m_unretract_limit);
+        m_unretract_limit = -1.;
+    }
     if (double dE = filament()->unretract(); dE != 0) {
         if (config.use_firmware_retraction) {
             gcode += FLAVOR_IS(gcfMachinekit) ? "G23 ;unretract \n" : "G11 ;unretract \n";

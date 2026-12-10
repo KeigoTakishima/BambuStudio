@@ -99,6 +99,10 @@ public:
     std::string extrude_arc_to_xy(const Vec2d &point, const Vec2d &center_offset, double dE, const bool is_ccw, const std::string &comment = std::string(), bool force_no_extrusion = false);
     std::string extrude_to_xyz(const Vec3d &point, double dE, const std::string &comment = std::string(), bool force_no_extrusion = false);
     std::string retract(bool before_wipe = false);
+    // Handy Slicer: scales the next normal retractions (e.g. 1.03 for 3 % more); 1 = as configured
+    void set_retract_scale(double s) { m_retract_scale = s; }
+    // Handy Slicer: the next unretract pushes back at most [mm] (< 0: all that was retracted)
+    void set_unretract_limit(double mm) { m_unretract_limit = mm; }
     std::string retract_for_toolchange(bool before_wipe = false);
     std::string unretract(float extra_retract = 0.f);
     double get_extruder_retracted_length(const int filament_id);
@@ -204,6 +208,8 @@ private:
     std::string _travel_to_z(double z, const std::string &comment,bool tool_change=false);
     std::string _spiral_travel_to_z(double z, const Vec2d &ij_offset, const std::string &comment, bool tool_change = false);
     std::string _retract(double length, double restart_extra, const std::string &comment);
+    double m_retract_scale = 1.;
+    double m_unretract_limit = -1.;
 };
 
 class GCodeFormatter {

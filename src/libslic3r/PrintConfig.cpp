@@ -6249,15 +6249,57 @@ void PrintConfigDef::init_fff_params()
                      "so the outer wall starts exactly where that inner wall finished, without a move along the wall. "
                      "Only with the inner/outer wall order. The walls further in are still staggered.");
     def->mode = comSimple;
-    def->set_default_value(new ConfigOptionBool(true));
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("inner_outer_transition_length", coFloat);
+    def->label = L("Inner to outer wall transition length");
+    def->category = L("Quality");
+    def->tooltip = L("After the inner wall printed just before the outer wall has gone all the way round, the nozzle spirals out onto the outer wall over this length "
+                     "and the outer wall starts there, without stopping. 0 turns the spiral off.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->max = 20;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionFloat(3.));
+
+    def = this->add("inner_outer_transition_flow", coPercent);
+    def->label = L("Inner to outer wall transition flow");
+    def->category = L("Quality");
+    def->tooltip = L("Flow of the spiral from the inner wall onto the outer wall. Both walls are printed all the way round, so the spiral lies over the start of the inner wall and the end of the outer wall: "
+                     "keep it low so the seam does not bulge.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionPercent(30));
 
     def = this->add("retract_inner_to_outer_wall", coBool);
     def->label = L("Retract between inner and outer wall");
     def->category = L("Quality");
-    def->tooltip = L("Retracts on the move from the last inner wall to the start of the outer wall. "
+    def->tooltip = L("Retracts on the move from the last inner wall to the start of the outer wall, however short the move, by the retraction length plus the extra below. "
                      "Off: when the move stays inside the part, the nozzle goes straight on to the outer wall without retracting, whatever the distance, so the outer wall starts without a gap.");
     def->mode = comSimple;
-    def->set_default_value(new ConfigOptionBool(false));
+    def->set_default_value(new ConfigOptionBool(true));
+
+    def = this->add("inner_outer_retract_extra", coPercent);
+    def->label = L("Extra retraction between inner and outer wall");
+    def->category = L("Quality");
+    def->tooltip = L("How much more to retract on the move from the last inner wall to the outer wall, as a percentage of the normal retraction length. All of it is pushed back before the outer wall starts.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 50;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionPercent(3));
+
+    def = this->add("inner_outer_unretract", coPercent);
+    def->label = L("Push back at the outer wall start");
+    def->category = L("Quality");
+    def->tooltip = L("How much to push back at the start of the outer wall after the retraction between inner and outer wall, as a percentage of the normal retraction length (never more than was retracted). 100 %: the normal amount, so the extra retraction is not pushed back and the outer wall starts a little lean, which keeps its start from bulging.");
+    def->sidetext = "%";
+    def->min = 50;
+    def->max = 110;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionPercent(100));
 
     def = this->add("staggered_seam_offset", coFloat);
     def->label = L("Inner seam offset");

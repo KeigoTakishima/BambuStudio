@@ -36,6 +36,8 @@ public:
     double extrude(double dE);
     double retract(double length, double restart_extra);
     double unretract();
+    // Handy Slicer: push back at most [max_len] at the next unretract (the rest stays retracted)
+    void   limit_retracted(double max_len);
     double E() const { return m_share_extruder ? m_share_E[extruder_id()] : m_E; }
     void   reset_E() { m_E = 0.; m_share_E[extruder_id()] = 0.; }
     double e_per_mm(double mm3_per_mm) const { return mm3_per_mm * m_e_per_mm3; }

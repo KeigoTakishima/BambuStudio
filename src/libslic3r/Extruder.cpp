@@ -130,6 +130,17 @@ double Extruder::retract(double length, double restart_extra)
     }
 }
 
+void Extruder::limit_retracted(double max_len)
+{
+    max_len = std::max(0., max_len);
+    if (m_share_extruder) {
+        double &r = share_retracted(retracted_slot_id());
+        if (r > max_len) r = max_len;
+    } else if (m_retracted > max_len) {
+        m_retracted = max_len;
+    }
+}
+
 double Extruder::unretract()
 {
     // BBS
