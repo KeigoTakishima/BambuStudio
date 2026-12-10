@@ -6204,6 +6204,72 @@ void PrintConfigDef::init_fff_params()
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionPercent(15));
 
+    // Handy Slicer (as PocketCAD's seam tuck)
+    def = this->add("seam_tuck", coBool);
+    def->label = L("Seam tuck");
+    def->category = L("Quality");
+    def->tooltip = L("At the end of an outer wall loop the nozzle goes on into the part, turning off the wall, "
+                     "so that the retraction happens inside instead of on the visible seam.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(true));
+
+    def = this->add("seam_tuck_length", coFloat);
+    def->label = L("Seam tuck length");
+    def->category = L("Quality");
+    def->tooltip = L("How far the nozzle travels on along the wall, without extruding, while it curves into the part in an arc. "
+                     "0 turns straight into the part.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->max = 50;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionFloat(8.));
+
+    def = this->add("seam_tuck_max_percent", coPercent);
+    def->label = L("Seam tuck length limit");
+    def->category = L("Quality");
+    def->tooltip = L("The longest the seam tuck may be, as a percentage of the length of the outer wall loop.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionPercent(80));
+
+    def = this->add("staggered_inner_seams", coBool);
+    def->label = L("Staggered inner seams");
+    def->category = L("Quality");
+    def->tooltip = L("Moves the seams of the inner walls back from the outer wall seam, a little more for each wall further in, "
+                     "so that their bulges do not stack up right behind the outer seam.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(true));
+
+    def = this->add("inner_seam_meets_outer", coBool);
+    def->label = L("Last inner wall ends at the outer seam");
+    def->category = L("Quality");
+    def->tooltip = L("Ends the inner wall printed just before the outer wall right behind the outer wall's seam, "
+                     "so the outer wall starts exactly where that inner wall finished, without a move along the wall. "
+                     "Only with the inner/outer wall order. The walls further in are still staggered.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(true));
+
+    def = this->add("retract_inner_to_outer_wall", coBool);
+    def->label = L("Retract between inner and outer wall");
+    def->category = L("Quality");
+    def->tooltip = L("Retracts on the move from the last inner wall to the start of the outer wall. "
+                     "Off: when the move stays inside the part, the nozzle goes straight on to the outer wall without retracting, whatever the distance, so the outer wall starts without a gap.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("staggered_seam_offset", coFloat);
+    def->label = L("Inner seam offset");
+    def->category = L("Quality");
+    def->tooltip = L("How far each inner wall seam moves back from the seam of the wall outside it. "
+                     "The seam of the n-th inner wall moves n times this, at most half the length of that inner wall.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->max = 50;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionFloat(1.2));
+
     def          = this->add("seam_slope_conditional", coBool);
     def->label   = L("Smart scarf seam application");
     def->category = L("Quality");

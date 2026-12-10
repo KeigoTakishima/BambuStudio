@@ -6581,6 +6581,65 @@ std::string GCode::extrude_loop(ExtrusionLoop loop, std::string description, dou
         assert(m_layer != nullptr);
         bool is_outer_wall_first = m_config.wall_sequence == WallSequence::OuterInner;
         m_seam_placer.place_seam(m_layer, loop, is_outer_wall_first, this->last_pos(), satisfy_scarf_seam_angle_threshold);
+        // Handy Slicer: staggered inner seams. The seam of an inner wall moves back (against the print direction) from the
+        // outer wall seam, further for each wall in, so their bulges do not stack up behind the aligned outer seam.
+        const bool meet_outer = m_config.inner_seam_meets_outer.value && m_config.wall_sequence == WallSequence::InnerOuter;
+        if ((m_config.staggered_inner_seams.value || meet_outer) && loop.role() == erPerimeter && m_layer != nullptr) {
+            const double nozzle  = EXTRUDER_CONFIG(nozzle_diameter);
+            const double w_outer = m_config.outer_wall_line_width.value > 0 ? m_config.outer_wall_line_width.value : nozzle;
+            const double w_inner = m_config.inner_wall_line_width.value > 0 ? m_config.inner_wall_line_width.value : nozzle;
+            const Point  fp      = loop.first_point();
+            double       d       = std::numeric_limits<double>::max();
+            for (const ExPolygon &ex : m_layer->lslices)
+                for (const Line &l : ex.lines()) d = std::min(d, l.distance_to(fp));
+            const int    k     = std::max(1, int(std::lround((unscale<double>(d) - w_outer - w_inner / 2) / w_inner)) + 1);
+            const Polyline pl  = loop.as_polyline();
+            const double len   = pl.length();
+            // The wall right inside the outer wall is printed just before it: end it right behind the outer wall's seam,
+            // so the nozzle steps straight out onto the outer wall instead of travelling along it.
+            bool met = false;
+            if (meet_outer && k == 1 && d < std::numeric_limits<double>::max()) {
+                const ExtrusionLoop *outer = nullptr;
+                double best = scale_(2. * (w_outer + w_inner));
+                std::function<void(const ExtrusionEntityCollection &)> scan = [&](const ExtrusionEntityCollection &c) {
+                    for (const ExtrusionEntity *e : c.entities) {
+                        if (const auto *cc = dynamic_cast<const ExtrusionEntityCollection *>(e)) scan(*cc);
+                        else if (const auto *lp = dynamic_cast<const ExtrusionLoop *>(e)) {
+                            if (lp->role() != erExternalPerimeter) continue;
+                            double dd = std::numeric_limits<double>::max();
+                            for (const Line &l : lp->polygon().lines()) dd = std::min(dd, l.distance_to(fp));
+                            if (dd < best) { best = dd; outer = lp; }
+                        }
+                    }
+                };
+                for (const LayerRegion *lr : m_layer->regions()) if (lr) scan(lr->perimeters);
+                if (outer != nullptr) {
+                    ExtrusionLoop o = *outer;
+                    if (m_config.print_in_clockwise) o.make_clockwise(); else o.make_counter_clockwise();
+                    bool dummy = false;
+                    m_seam_placer.place_seam(m_layer, o, false, fp, dummy);
+                    loop.split_at(o.first_point(), false);
+                    met = true;
+                }
+            }
+            // n times the offset for the n-th inner wall (one less when the first one meets the outer seam), at most half the wall
+            const int    n     = m_config.staggered_inner_seams.value ? (meet_outer ? k - 1 : k) : 0;
+            const double shift = std::min(scale_(n * std::max(0., m_config.staggered_seam_offset.value)), 0.5 * len);
+            if (!met && d < std::numeric_limits<double>::max() && shift > SCALED_EPSILON && pl.points.size() >= 2) {
+                // the point at (len - shift) along the loop
+                double left = len - shift;
+                for (size_t i = 1; i < pl.points.size(); ++i) {
+                    const Vec2d  a = pl.points[i - 1].cast<double>(), b = pl.points[i].cast<double>();
+                    const double sl = (b - a).norm();
+                    if (sl >= left) {
+                        const Point np = (a + (b - a) * (sl > 0 ? left / sl : 0.)).cast<coord_t>();
+                        if (!loop.split_at_vertex(np, scaled<double>(0.0015))) loop.split_at(np, false);
+                        break;
+                    }
+                    left -= sl;
+                }
+            }
+        }
     } else
         loop.split_at(last_pos, false);
 
@@ -6736,6 +6795,156 @@ std::string GCode::extrude_loop(ExtrusionLoop loop, std::string description, dou
                 m_wipe.path.append(path.polyline.points.begin() + 1, path.polyline.points.end());
             else
                 m_wipe.path.append(path.polyline);  // TODO: don't limit wipe to last path
+        }
+    }
+
+    // Handy Slicer: seam tuck (as PocketCAD). The end of an outer wall loop goes straight on into the part,
+    // turning off the wall, so the nozzle does not stop on the wall; the retraction then happens in there.
+    if (m_config.seam_tuck.value && m_layer != nullptr && !m_config.spiral_mode && loop.role() == erExternalPerimeter &&
+        !paths.empty() && paths.back().polyline.points.size() >= 2 && !loop.paths.empty() && loop.paths.front().polyline.points.size() >= 2) {
+        const Point end = paths.back().last_point();
+        std::vector<Vec2d> dirs;
+        {
+            const Points &fp = loop.paths.front().polyline.points;
+            Vec2d d = (fp[1] - fp[0]).cast<double>();
+            if (d.norm() > SCALED_EPSILON) dirs.push_back(d.normalized());
+            const Points &lp = paths.back().polyline.points;
+            Vec2d e = (lp.back() - lp[lp.size() - 2]).cast<double>();
+            if (e.norm() > SCALED_EPSILON) dirs.push_back(e.normalized());
+        }
+        const ExPolygons &islands = m_layer->lslices;
+        auto inside = [&islands](const Point &p) {
+            for (const ExPolygon &ex : islands)
+                if (ex.contains(p)) return true;
+            return false;
+        };
+        auto edge_dist = [&islands](const Point &p) {
+            double d = std::numeric_limits<double>::max();
+            for (const ExPolygon &ex : islands)
+                for (const Line &l : ex.lines()) d = std::min(d, l.distance_to(p));
+            return d;
+        };
+        const double nozzle  = EXTRUDER_CONFIG(nozzle_diameter);
+        const double w_outer = paths.back().width > 0 ? paths.back().width : nozzle;
+        const double w_inner = m_config.inner_wall_line_width.value > 0 ? m_config.inner_wall_line_width.value : w_outer;
+        const int    walls   = std::max(1, m_config.wall_loops.value);
+        const double deep    = scale_(w_outer / 2 + (walls - 1) * w_inner + w_inner / 2);
+        const double margin  = scale_(0.3);
+        auto at = [&](const Vec2d &t, double a, double dist, double min_edge, Point &out) {
+            const double c = std::cos(a), s = std::sin(a);
+            const Vec2d dv(t.x() * c - t.y() * s, t.x() * s + t.y() * c);
+            const int n = std::max(6, int(std::ceil(dist / scale_(0.25))));
+            for (int k = 1; k <= n; ++k)
+                if (!inside(end + (dv * (dist * k / n)).cast<coord_t>())) return false;
+            const Point q = end + (dv * dist).cast<coord_t>();
+            if (edge_dist(q) < min_edge) return false;
+            out = q;
+            return true;
+        };
+        // Long tuck: travel on along the wall (the loop from the seam onwards) without extruding, curving into the part
+        // in a circular arc tangent to the wall, so the nozzle leaves the surface gradually instead of turning off it.
+        bool arced = false;
+        if (m_config.seam_tuck_length.value > 0 && m_config.seam_tuck_max_percent.value > 0) {
+            const Polyline whole = loop.as_polyline();
+            const double   loop_len = whole.length();
+            if (whole.points.size() >= 3 && loop_len > SCALED_EPSILON) {
+                // the forward path from the end: past the closest segment, round the loop again
+                size_t seg = 1;
+                double best = std::numeric_limits<double>::max();
+                for (size_t i = 1; i < whole.points.size(); ++i) {
+                    const double dd = Line::distance_to(end, whole.points[i - 1], whole.points[i]);
+                    if (dd < best) { best = dd; seg = i; }
+                }
+                Points fwd { end };
+                for (size_t i = seg; i < whole.points.size(); ++i) fwd.push_back(whole.points[i]);
+                for (size_t i = 1; i < whole.points.size(); ++i) fwd.push_back(whole.points[i]);
+                const double L = std::min(scale_(m_config.seam_tuck_length.value), std::clamp(m_config.seam_tuck_max_percent.value, 0., 100.) / 100. * loop_len);
+                // which side of the wall is the part
+                int side = 0;
+                for (size_t i = 1; i < fwd.size() && side == 0; ++i) {
+                    Vec2d dv = (fwd[i] - fwd[i - 1]).cast<double>();
+                    if (dv.norm() < scale_(0.05)) continue;
+                    dv.normalize();
+                    const Vec2d  nl(-dv.y(), dv.x());
+                    const Vec2d  mid  = (fwd[i] + fwd[i - 1]).cast<double>() * 0.5;
+                    const bool   l_in = inside((mid + nl * scale_(w_outer)).cast<coord_t>());
+                    const bool   r_in = inside((mid - nl * scale_(w_outer)).cast<coord_t>());
+                    if (l_in != r_in) side = l_in ? 1 : -1;
+                }
+                for (double D : { deep + margin, scale_(1.0), scale_(0.6) }) {
+                    if (side == 0 || L < 2 * D) break;
+                    const double min_edge = D >= deep ? deep : scale_(w_outer / 2);
+                    const double R    = (L * L + D * D) / (2 * D);
+                    const double step = scale_(0.4);
+                    Points       pts;
+                    double       acc = 0., x = step;
+                    for (size_t i = 1; i < fwd.size() && x <= L + 1; ++i) {
+                        const Vec2d  a = fwd[i - 1].cast<double>(), b = fwd[i].cast<double>();
+                        const double sl = (b - a).norm();
+                        if (sl < 1.) continue;
+                        const Vec2d dv = (b - a) / sl;
+                        const Vec2d n  = Vec2d(-dv.y(), dv.x()) * double(side);
+                        while (x <= acc + sl && x <= L + 1) {
+                            const double xx = std::min(x, L);
+                            const double y  = R - std::sqrt(std::max(0., R * R - xx * xx));
+                            pts.push_back((a + dv * (x - acc) + n * y).cast<coord_t>());
+                            x += step;
+                        }
+                        acc += sl;
+                    }
+                    if (pts.size() < 2 || x <= L) continue;
+                    bool ok = true;
+                    Point prev = end;
+                    for (const Point &pt : pts) {
+                        // the move and its middle stay in the part
+                        if (!inside(pt) || !inside(((prev.cast<double>() + pt.cast<double>()) * 0.5).cast<coord_t>())) { ok = false; break; }
+                        prev = pt;
+                    }
+                    if (!ok || edge_dist(pts.back()) < min_edge) continue;
+                    // the markers let the app's preview draw the tuck
+                    gcode += "; HS_SEAM_TUCK\n";
+                    for (const Point &pt : pts) gcode += m_writer.travel_to_xy(this->point_to_gcode(pt), "seam tuck");
+                    gcode += "; HS_SEAM_TUCK_END\n";
+                    this->set_last_pos(pts.back());
+                    arced = true;
+                    break;
+                }
+            }
+        }
+        static const double angles[] = { M_PI / 4, M_PI / 3, M_PI * 5 / 12, M_PI / 2 };
+        Point q;
+        bool  found = arced;
+        // past the inner walls (into the infill) ...
+        for (const Vec2d &t : dirs) {
+            if (found) break;
+            for (double a : angles) {
+                for (int sgn : { 1, -1 })
+                    if (at(t, sgn * a, (deep + margin) / std::sin(a), deep, q)) { found = true; break; }
+                if (found) break;
+            }
+            if (found) break;
+        }
+        // ... or, where the part is too thin for that, a little way in (it may end on an inner wall)
+        for (double dist_mm : { 1.5, 1.0, 0.6 }) {
+            if (found) break;
+            for (const Vec2d &t : dirs) {
+                for (double a : angles) {
+                    for (int sgn : { 1, -1 })
+                        if (at(t, sgn * a, scale_(dist_mm), scale_(w_outer / 2), q)) { found = true; break; }
+                    if (found) break;
+                }
+                if (found) break;
+            }
+        }
+        if (found && !arced) {
+            gcode += "; HS_SEAM_TUCK\n";
+            gcode += m_writer.travel_to_xy(this->point_to_gcode(q), "seam tuck");
+            gcode += "; HS_SEAM_TUCK_END\n";
+            this->set_last_pos(q);
+        }
+        if (found) {
+            // no wipe back along the wall: the retraction where the nozzle is now
+            m_wipe.reset_path();
         }
     }
 
@@ -8358,6 +8567,14 @@ bool GCode::needs_retraction(const Polyline &travel, ExtrusionRole role, LiftTyp
         clipped_travel.points.back() = clipped_travel.points.front()+(clipped_travel.points.back() - clipped_travel.points.front()) * (travel_len_thresh / clipped_travel.length());
     //BBS: translate to current plate coordinate system
     clipped_travel.translate(Point::new_scale(double(m_origin.x() - m_writer.get_xy_offset().x()), double(m_origin.y() - m_writer.get_xy_offset().y())));
+
+    // Handy Slicer: last inner wall -> outer wall of the same island (any distance), straight on without retracting
+    if (!m_config.retract_inner_to_outer_wall.value && m_last_processor_extrusion_role == erPerimeter && role == erExternalPerimeter && m_layer != nullptr) {
+        bool inside = false;
+        for (const ExPolygon &island : m_layer->lslices)
+            if (island.contains(travel)) { inside = true; break; }
+        if (inside) return false;
+    }
 
     //BBS: force to retract when leave from external perimeter for a long travel
     //Better way is judging whether the travel move direction is same with last extrusion move.

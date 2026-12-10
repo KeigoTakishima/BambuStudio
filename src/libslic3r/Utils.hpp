@@ -12,7 +12,7 @@
 #include <boost/system/error_code.hpp>
 #include <boost/algorithm/string.hpp>
 #include <boost/filesystem/path.hpp>
-#include <openssl/md5.h>
+#include "libslic3r/MobileMd5.hpp"
 
 #include "libslic3r.h"
 #include "libslic3r_version.h"

@@ -1,11 +1,16 @@
 #ifndef slic3r_Format_STEP_hpp_
 #define slic3r_Format_STEP_hpp_
+#ifndef SLIC3R_MOBILE
 #include "XCAFDoc_DocumentTool.hxx"
 #include "XCAFApp_Application.hxx"
 #include "XCAFDoc_ShapeTool.hxx"
+#include <Message_ProgressIndicator.hxx>
+#endif // SLIC3R_MOBILE: STEP import is not available (no OpenCASCADE); see MobileStubs.cpp
 #include <boost/filesystem/path.hpp>
 #include <boost/filesystem.hpp>
-#include <Message_ProgressIndicator.hxx>
+#include <functional>
+#include <string>
+#include <vector>
 #include <atomic>
 #include "libslic3r/Log.hpp"
 
@@ -42,6 +47,7 @@ struct StepImportTreeNode
     int                 component_count{0};
 };
 
+#ifndef SLIC3R_MOBILE
 struct NamedSolid
 {
     NamedSolid(const TopoDS_Shape& s,
@@ -55,6 +61,7 @@ struct NamedSolid
     const std::string  object_key;
     int tri_face_cout = 0;
 };
+#endif // SLIC3R_MOBILE
 
 //BBS: Load an step file into a provided model.
 extern bool load_step(const char *path, Model *model,
@@ -91,6 +98,7 @@ private:
     EncodedType m_encode_type = EncodedType::UTF8;
 };
 
+#ifndef SLIC3R_MOBILE
 class StepProgressIncdicator : public Message_ProgressIndicator
 {
 public:
@@ -104,6 +112,7 @@ public:
 private:
     std::atomic<bool>& should_stop;
 };
+#endif // SLIC3R_MOBILE
 
 class Step
 {
@@ -139,10 +148,12 @@ private:
     std::string m_path;
     ImportStepProgressFn m_stepFn;
     StepIsUtf8Fn m_utf8Fn;
+#ifndef SLIC3R_MOBILE
     Handle(XCAFApp_Application) m_app = XCAFApp_Application::GetApplication();
     Handle(TDocStd_Document) m_doc;
     Handle(XCAFDoc_ShapeTool) m_shape_tool;
     std::vector<NamedSolid> m_name_solids;
+#endif
     std::vector<std::string> m_unclosed_shells;
     bool m_has_unit{false};
 };

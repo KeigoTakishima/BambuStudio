@@ -9,7 +9,9 @@
 
 #include <boost/next_prior.hpp>
 // Include igl first. It defines "L" macro which then clashes with our localization
+#ifndef SLIC3R_MOBILE // libigl's CGAL boolean needs GMP/MPFR, which the mobile build does not have
 #include <igl/copyleft/cgal/mesh_boolean.h>
+#endif
 #undef L
 
 // CGAL headers
@@ -72,12 +74,18 @@ void minus(EigenMesh &A, const EigenMesh &B)
     auto &[VA, FA] = A;
     auto &[VB, FB] = B;
 
+#ifdef SLIC3R_MOBILE
+    TriangleMesh tA = eigen_to_triangle_mesh(A);
+    cgal::minus(tA, eigen_to_triangle_mesh(B));
+    A = triangle_mesh_to_eigen(tA);
+#else
     Eigen::MatrixXd VC;
     Eigen::MatrixXi FC;
     igl::MeshBooleanType boolean_type(igl::MESH_BOOLEAN_TYPE_MINUS);
     igl::copyleft::cgal::mesh_boolean(VA, FA, VB, FB, boolean_type, VC, FC);
 
     VA = std::move(VC); FA = std::move(FC);
+#endif
 }
 
 void minus(TriangleMesh& A, const TriangleMesh& B)
@@ -89,6 +97,10 @@ void minus(TriangleMesh& A, const TriangleMesh& B)
 
 void self_union(EigenMesh &A)
 {
+#ifdef SLIC3R_MOBILE
+    // Not available without GMP: leave the mesh as it is.
+    (void) A;
+#else
     EigenMesh result;
     auto &[V, F] = A;
     auto &[VC, FC] = result;
@@ -97,6 +109,7 @@ void self_union(EigenMesh &A)
     igl::copyleft::cgal::mesh_boolean(V, F, Eigen::MatrixXd(), Eigen::MatrixXi(), boolean_type, VC, FC);
 
     A = std::move(result);
+#endif
 }
 
 void self_union(TriangleMesh& mesh)

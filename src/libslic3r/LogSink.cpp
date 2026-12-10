@@ -3,8 +3,10 @@
 #include "libslic3r_version.h"
 #include "BuildInfo.hpp"
 
+#ifndef SLIC3R_MOBILE
 #include "slic3r/Utils/BBLUtil.hpp"
 #include "slic3r/Utils/Http.hpp"
+#endif
 
 #include <boost/filesystem.hpp>
 #include <boost/format.hpp>
@@ -13,7 +15,18 @@
 #include <boost/uuid/uuid_io.hpp>
 
 #include <nlohmann/json.hpp>
+#ifdef SLIC3R_MOBILE
+// The mobile build has no OpenSSL and no networking here: logs are written as plain text.
+#define AES_BLOCK_SIZE 16
+namespace Slic3r {
+struct BBL_Encrypt {
+    static bool AES256CBC_Encrypt(unsigned char*, unsigned, unsigned char*, unsigned& out_len, const std::string&, const std::string&) { out_len = 0; return false; }
+    static bool AES256CBC_Decrypt(unsigned char*, unsigned, unsigned char*, unsigned& out_len, const std::string&, const std::string&) { out_len = 0; return false; }
+};
+} // namespace Slic3r
+#else
 #include <openssl/aes.h>
+#endif
 
 #include <fstream>
 
@@ -308,6 +321,7 @@ void LogSinkBackend::get_aes_256_cbc(const LogEncOptions& enc_options,
     }
 
     static std::string s_uuid = s_generate_uuid();
+#ifndef SLIC3R_MOBILE
     if (!s_uuid.empty() && !enc_options.enc_key_url.empty()) {
         const std::string& url = (boost::format("%1%?UID=%2%") % enc_options.enc_key_url % s_uuid).str();
         Slic3r::Http http = Slic3r::Http::get(url);
@@ -327,6 +341,7 @@ void LogSinkBackend::get_aes_256_cbc(const LogEncOptions& enc_options,
             printf("%s, status = %u, error: %s, use default key\n", __FUNCTION__, status, error.c_str());
         }).perform_sync();
     };
+#endif
 }
 
 // note: the enc key info only be updated when it's empty

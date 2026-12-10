@@ -17,7 +17,7 @@ struct GCodeProcessorResult;
 class BuildVolume
 {
 public:
-    enum class Type :  char
+    enum class Type : signed char // signed: plain char is unsigned on ARM, and Invalid is -1
     {
         // Not set yet or undefined.
         Invalid = -1,

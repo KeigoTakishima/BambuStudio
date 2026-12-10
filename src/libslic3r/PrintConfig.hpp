@@ -938,6 +938,12 @@ protected:
                 assert(def != nullptr);
                 if (def->default_value)
                     opt->set(def->default_value.get());
+                // HandySlicer: default values carry no enum name table; without it serializing
+                // (e.g. the config block at the end of the G-code) dereferences a null map.
+                if (auto *e = dynamic_cast<ConfigOptionEnumsGeneric *>(opt))
+                    e->keys_map = def->enum_keys_map;
+                else if (auto *en = dynamic_cast<ConfigOptionEnumsGenericNullable *>(opt))
+                    en->keys_map = def->enum_keys_map;
             }
         }
 
@@ -1182,6 +1188,14 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,               only_one_wall_first_layer))
     // OrcaSlicer
     ((ConfigOptionPercent,            seam_gap))
+    // Handy Slicer
+    ((ConfigOptionBool,               seam_tuck))
+    ((ConfigOptionFloat,              seam_tuck_length))
+    ((ConfigOptionPercent,            seam_tuck_max_percent))
+    ((ConfigOptionBool,               staggered_inner_seams))
+    ((ConfigOptionBool,               retract_inner_to_outer_wall))
+    ((ConfigOptionBool,               inner_seam_meets_outer))
+    ((ConfigOptionFloat,              staggered_seam_offset))
     ((ConfigOptionPercent,            wipe_speed))
     ((ConfigOptionBool,               role_base_wipe_speed))
     ((ConfigOptionBool,               precise_z_height)) // BBS

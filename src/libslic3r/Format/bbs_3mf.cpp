@@ -37,7 +37,7 @@
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
 #include <boost/foreach.hpp>
-#include <openssl/md5.h>
+#include "libslic3r/MobileMd5.hpp"
 #include "libslic3r/Log.hpp"
 
 namespace pt = boost::property_tree;

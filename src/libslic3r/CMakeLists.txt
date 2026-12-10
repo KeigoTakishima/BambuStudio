@@ -539,6 +539,25 @@ if (APPLE)
         )
 endif ()
 
+# Handy Slicer: the mobile build leaves out importers that need OpenCASCADE, assimp, OpenCV
+# or Freetype; MobileStubs.cpp keeps their entry points linking.
+if (SLIC3R_MOBILE)
+    list(REMOVE_ITEM lisbslic3r_sources
+        Format/STEP.cpp
+        Format/svg.cpp
+        Format/AssimpImport.cpp
+        TexturePainting.cpp
+        TextureToColor/TextureToColor.hpp
+        TextureToColor/TextureToColor.cpp
+        TextureToColor/ColorUtils.hpp
+        TextureToColor/ColorUtils.cpp
+        ObjColorUtils.cpp
+        ObjColorUtils.hpp
+        Shape/TextShape.hpp
+        Shape/TextShape.cpp)
+    list(APPEND lisbslic3r_sources MobileStubs.cpp)
+endif ()
+
 add_library(libslic3r STATIC ${lisbslic3r_sources}
     "${CMAKE_CURRENT_BINARY_DIR}/libslic3r_version.h"
     "${CMAKE_CURRENT_BINARY_DIR}/BuildInfo.cpp"
@@ -608,8 +627,10 @@ if(MSVC AND NOT DEFINED OpenCV_ARCH)
     endif()
     unset(_slic3r_gen_platform)
 endif()
+if (NOT SLIC3R_MOBILE)
 find_package(OpenCV REQUIRED core)
 find_package(assimp REQUIRED)
+endif ()
 cmake_policy(POP)
 
 add_library(libslic3r_cgal STATIC
@@ -718,8 +739,12 @@ if(NOT OpenCASCADE_DIR)
     endforeach()
     unset(_occt_prefix)
 endif()
+if (SLIC3R_MOBILE)
+    target_compile_definitions(libslic3r PUBLIC SLIC3R_MOBILE)
+else ()
 find_package(OpenCASCADE REQUIRED)
 target_include_directories(libslic3r PUBLIC ${OpenCASCADE_INCLUDE_DIR})
+endif ()
 
 set(OCCT_LIBS
     TKXDESTEP
@@ -749,6 +774,10 @@ set(OCCT_LIBS
     TKMath
     TKernel
 )
+set(_slic3r_heavy_libs ${OCCT_LIBS} opencv_world assimp::assimp)
+if (SLIC3R_MOBILE)
+    set(_slic3r_heavy_libs "")
+endif ()
 
 
 target_link_libraries(libslic3r
@@ -771,15 +800,13 @@ target_link_libraries(libslic3r
     ${CMAKE_DL_LIBS}
     PNG::PNG
     ZLIB::ZLIB
-    ${OCCT_LIBS}
     Clipper2
     mcut
-    opencv_world
     ${_cgal_tgt}
-    assimp::assimp
+    ${_slic3r_heavy_libs}
     )
 
-if(NOT WIN32)
+if(NOT WIN32 AND NOT SLIC3R_MOBILE)
     find_package(Freetype REQUIRED)
     target_link_libraries(libslic3r Freetype::Freetype)
     if (NOT APPLE)

@@ -2156,7 +2156,9 @@ public:
         if (rhs->type() != this->type())
             throw ConfigurationError("ConfigOptionEnumGeneric: Assigning an incompatible type");
         // rhs could be of the following type: ConfigOptionEnumsGeneric
-        this->values = dynamic_cast<const ConfigOptionEnumsGenericTempl *>(rhs)->values;
+        const auto *other = dynamic_cast<const ConfigOptionEnumsGenericTempl *>(rhs);
+        this->values = other->values;
+        if (this->keys_map == nullptr) this->keys_map = other->keys_map; // HandySlicer
     }
 
     std::string serialize() const override
@@ -2214,6 +2216,9 @@ private:
                 ss << "nil";
             else
                 throw ConfigurationError("Serializing NaN");
+        }
+        else if (this->keys_map == nullptr) {
+            ss << v; // HandySlicer: no name table; write the number instead of crashing
         }
         else {
             for (const auto& kvp : *this->keys_map)
