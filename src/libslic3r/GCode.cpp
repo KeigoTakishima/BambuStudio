@@ -6714,6 +6714,95 @@ std::string GCode::extrude_loop(ExtrusionLoop loop, std::string description, dou
             (speed == -1) ? small_peri_speed : std::min(small_peri_speed, speed);
     };
 
+    // Handy Slicer: seam lead-in. The outer wall starts a little before its seam, on the inner side where it overlaps
+    // the inner wall by seam_lead_in_overlap of its width, and moves out onto its own line by the seam, the overlap
+    // falling off smoothly (flat at both ends). It is printed as part of the outer wall (same speed and flow), so the
+    // retraction is pushed back at its start.
+    // ([len] = its length along the wall; no points when there is none)
+    auto hs_lead_in = [&](const Point &start, const ExtrusionPath &tmpl, double &len) -> ExtrusionPath {
+        ExtrusionPath none(tmpl);
+        none.polyline.points.clear();
+        none.polyline.fitting_result.clear();
+        len = 0.;
+        if (!m_config.seam_lead_in.value || m_config.seam_lead_in_length.value <= 0. || m_config.seam_lead_in_overlap.value <= 0. ||
+            m_layer == nullptr || m_config.spiral_mode || loop.role() != erExternalPerimeter)
+            return none;
+        const Polyline whole = loop.as_polyline();
+        const double   loop_len = whole.length();
+        if (whole.points.size() < 3 || loop_len < SCALED_EPSILON) return none;
+        const ExPolygons &islands = m_layer->lslices;
+        auto inside = [&islands](const Point &p) {
+            for (const ExPolygon &ex : islands)
+                if (ex.contains(p)) return true;
+            return false;
+        };
+        // the loop backwards from the start: the wall the nozzle comes along
+        size_t seg = 1;
+        double best = std::numeric_limits<double>::max();
+        for (size_t i = 1; i < whole.points.size(); ++i) {
+            const double dd = Line::distance_to(start, whole.points[i - 1], whole.points[i]);
+            if (dd < best) { best = dd; seg = i; }
+        }
+        Points bwd { start };
+        for (size_t i = seg; i-- > 0;) bwd.push_back(whole.points[i]);
+        for (size_t i = whole.points.size() - 1; i-- > 0;) bwd.push_back(whole.points[i]);
+        const double w_outer = tmpl.width > 0 ? tmpl.width : EXTRUDER_CONFIG(nozzle_diameter);
+        const double d0      = scale_(w_outer * std::clamp(m_config.seam_lead_in_overlap.value, 0., 100.) / 100.);
+        const double Ll      = std::min(scale_(m_config.seam_lead_in_length.value), 0.4 * loop_len);
+        if (Ll < scale_(0.5) || d0 < SCALED_EPSILON) return none;
+        int side = 0;
+        for (size_t i = 1; i < bwd.size() && side == 0; ++i) {
+            Vec2d dv = (bwd[i] - bwd[i - 1]).cast<double>();
+            if (dv.norm() < scale_(0.05)) continue;
+            dv.normalize();
+            const Vec2d nl(-dv.y(), dv.x());
+            const Vec2d mid = (bwd[i] + bwd[i - 1]).cast<double>() * 0.5;
+            const bool  l_in = inside((mid + nl * scale_(w_outer)).cast<coord_t>());
+            const bool  r_in = inside((mid - nl * scale_(w_outer)).cast<coord_t>());
+            if (l_in != r_in) side = l_in ? 1 : -1;
+        }
+        if (side == 0) return none;
+        // points from the start (x = 0, on the wall) back to x = Ll (most overlap)
+        const double step = scale_(0.3);
+        Points       pts { start };
+        double       acc = 0., x = step;
+        for (size_t i = 1; i < bwd.size() && x <= Ll + 1; ++i) {
+            const Vec2d  a = bwd[i - 1].cast<double>(), b = bwd[i].cast<double>();
+            const double sl = (b - a).norm();
+            if (sl < 1.) continue;
+            const Vec2d dv = (b - a) / sl;
+            const Vec2d n  = Vec2d(-dv.y(), dv.x()) * double(side);
+            while (x <= acc + sl && x <= Ll + 1) {
+                const double xx = std::min(x, Ll);
+                const double t  = xx / Ll;
+                const double g  = t * t * (3. - 2. * t); // 0 at the seam, 1 at the far end, flat at both
+                pts.push_back((a + dv * (xx - acc) + n * (d0 * g)).cast<coord_t>());
+                x += (x < Ll && x + step > Ll) ? (Ll - x) : step;
+            }
+            acc += sl;
+        }
+        if (pts.size() < 3 || x <= Ll) return none;
+        for (const Point &pt : pts)
+            if (!inside(pt)) return none;
+        std::reverse(pts.begin(), pts.end()); // from the overlap out to the start of the wall
+        ExtrusionPath lead(tmpl);
+        lead.polyline.points = pts;
+        lead.polyline.fitting_result.clear();
+        len = Ll;
+        return lead;
+    };
+    // Without a scarf the loop then ends where the lead-in starts (it does not print over the lead-in again). A scarf
+    // is left as it is: how it overlaps at the seam stays up to its own settings.
+    double        hs_lead_len = 0.;
+    ExtrusionPath hs_lead     = paths.front();
+    hs_lead.polyline.points.clear();
+    if (!paths.empty()) hs_lead = hs_lead_in(paths.front().first_point(), paths.front(), hs_lead_len);
+    if (!hs_lead.polyline.points.empty() && !enable_seam_slope) {
+        ExtrusionPaths cut;
+        loop.clip_end((m_enable_loop_clipping && !lane_on ? seam_gap : 0.) + hs_lead_len, &cut);
+        if (cut.empty()) hs_lead.polyline.points.clear(); else paths = std::move(cut);
+    }
+
     //BBS: avoid overhang on conditional scarf mode
     bool slope_has_overhang = false;
     // update scarf seam
@@ -6766,6 +6855,11 @@ std::string GCode::extrude_loop(ExtrusionLoop loop, std::string description, dou
                 smooth_speed_discontinuity_area(new_loop.paths);
             }
             // Then extrude it
+            if (!hs_lead.polyline.points.empty() && !new_loop.get_all_paths().empty()) {
+                ExtrusionPath lead = hs_lead;
+                lead.polyline.points.back() = new_loop.get_all_paths().front()->first_point(); // onto the scarf's start
+                gcode += "; HS_SEAM_LEAD_IN\n" + this->_extrude(lead, description, speed_for_path(lead), set_holes_and_compensation_speed);
+            }
             set_scarf_seam_start_flag(true);
             for (const auto &p : new_loop.get_all_paths()) {
                 gcode += this->_extrude(*p, description, speed_for_path(*p), set_holes_and_compensation_speed);
@@ -6796,6 +6890,8 @@ std::string GCode::extrude_loop(ExtrusionLoop loop, std::string description, dou
             smooth_speed_discontinuity_area(paths);
         }
 
+        if (!hs_lead.polyline.points.empty())
+            gcode += "; HS_SEAM_LEAD_IN\n" + this->_extrude(hs_lead, description, speed_for_path(hs_lead), set_holes_and_compensation_speed);
         for (ExtrusionPaths::iterator path = paths.begin(); path != paths.end(); ++path) {
             gcode += this->_extrude(*path, description, speed_for_path(*path), set_holes_and_compensation_speed);
         }

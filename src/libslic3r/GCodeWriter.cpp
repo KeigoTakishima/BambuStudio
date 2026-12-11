@@ -958,6 +958,55 @@ std::string GCodeWriter::unretract(float extra_retract)
     return gcode;
 }
 
+std::string GCodeWriter::unretract_along(const std::vector<Vec2d> &points, const std::string &comment)
+{
+    if (m_unretract_limit >= 0.) {
+        filament()->limit_retracted(m_unretract_limit);
+        m_unretract_limit = -1.;
+    }
+    std::string gcode;
+    double total = 0.;
+    {
+        Vec2d prev = m_pos.head<2>();
+        for (const Vec2d &p : points) { total += (p - prev).norm(); prev = p; }
+    }
+    if (points.empty() || total < EPSILON || config.use_firmware_retraction) {
+        gcode += this->unretract();
+        for (const Vec2d &p : points) gcode += this->travel_to_xy(p, comment);
+        return gcode;
+    }
+    const bool   relative = config.use_relative_e_distances.value;
+    const double e_end    = filament()->E();
+    const double dE       = filament()->unretract(); // E now includes the whole push-back
+    if (dE == 0.) {
+        for (const Vec2d &p : points) gcode += this->travel_to_xy(p, comment);
+        return gcode;
+    }
+    const double e_start = relative ? 0. : filament()->E() - dE;
+    (void)e_end;
+    // the push-back no faster than its own speed, the moves no faster than travel
+    double feed = this->config.travel_speed.get_at(m_current_process_config_idx);
+    if (filament()->deretract_speed() > 0) feed = std::min(feed, total / dE * filament()->deretract_speed());
+    double done = 0., given = 0.;
+    Vec2d  prev = m_pos.head<2>();
+    for (const Vec2d &p : points) {
+        done += (p - prev).norm();
+        prev = p;
+        const double e_to = dE * std::min(1., done / total);
+        m_pos(0) = p(0);
+        m_pos(1) = p(1);
+        GCodeG1Formatter w;
+        w.emit_xy(Vec2d(p(0) - m_x_offset, p(1) - m_y_offset));
+        w.emit_e(relative ? e_to - given : e_start + e_to);
+        w.emit_f(feed * 60.);
+        w.emit_comment(GCodeWriter::full_gcode_comment, comment);
+        gcode += w.string();
+        given = e_to;
+    }
+    this->set_current_position_clear(true);
+    return gcode;
+}
+
 double GCodeWriter::get_extruder_retracted_length(const int filament_id)
 {
     double res = 0.0;

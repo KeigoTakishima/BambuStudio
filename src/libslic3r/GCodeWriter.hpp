@@ -105,6 +105,9 @@ public:
     void set_unretract_limit(double mm) { m_unretract_limit = mm; }
     std::string retract_for_toolchange(bool before_wipe = false);
     std::string unretract(float extra_retract = 0.f);
+    // Handy Slicer: pushes the retraction back while moving through [points] (G-code coordinates), spread along
+    // them by length, the moves no faster than the push-back speed allows
+    std::string unretract_along(const std::vector<Vec2d> &points, const std::string &comment);
     double get_extruder_retracted_length(const int filament_id);
     // do lift instantly
     std::string eager_lift(const LiftType type,bool tool_change = false);

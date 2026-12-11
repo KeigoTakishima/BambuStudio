@@ -1133,7 +1133,7 @@ static std::vector<std::string> s_Preset_print_options {
      "timelapse_type", "internal_bridge_support_thickness",
      "wall_generator", "wall_transition_length", "wall_transition_filter_deviation", "wall_transition_angle",
      "wall_distribution_count", "min_feature_size", "min_bead_width", "post_process",
-    "seam_gap", "seam_tuck", "seam_tuck_length", "seam_tuck_max_percent", "staggered_inner_seams", "staggered_seam_offset", "retract_inner_to_outer_wall", "inner_seam_meets_outer", "inner_outer_transition_length", "inner_outer_transition_flow", "inner_outer_retract_extra", "inner_outer_unretract", "wipe_speed", "top_solid_infill_flow_ratio", "initial_layer_flow_ratio",
+    "seam_gap", "seam_tuck", "seam_tuck_length", "seam_tuck_max_percent", "staggered_inner_seams", "staggered_seam_offset", "retract_inner_to_outer_wall", "inner_seam_meets_outer", "inner_outer_transition_length", "inner_outer_transition_flow", "inner_outer_retract_extra", "inner_outer_unretract", "seam_lead_in", "seam_lead_in_length", "seam_lead_in_overlap", "wipe_speed", "top_solid_infill_flow_ratio", "initial_layer_flow_ratio",
     "default_jerk", "outer_wall_jerk", "inner_wall_jerk", "infill_jerk", "top_surface_jerk", "initial_layer_jerk", "travel_jerk",
     "filter_out_gap_fill", "mmu_segmented_region_max_width", "mmu_segmented_region_interlocking_depth",
     "small_perimeter_speed", "small_perimeter_threshold", "z_direction_outwall_speed_continuous",

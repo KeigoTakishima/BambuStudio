@@ -6224,6 +6224,33 @@ void PrintConfigDef::init_fff_params()
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionFloat(8.));
 
+    def = this->add("seam_lead_in", coBool);
+    def->label = L("Seam lead-in");
+    def->category = L("Quality");
+    def->tooltip = L("The outer wall starts a little before its seam, overlapping the inner wall, and moves out onto its own line by the seam, the overlap falling off smoothly. Printed as part of the outer wall (same speed and flow); the retraction is pushed back where it starts. Keeps the start of the outer wall from bulging.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(true));
+
+    def = this->add("seam_lead_in_length", coFloat);
+    def->label = L("Seam lead-in length");
+    def->category = L("Quality");
+    def->tooltip = L("How long the start of the outer wall takes to move from the overlap with the inner wall onto its own line (at most 40 % of the wall loop).");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->max = 30;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionFloat(5.));
+
+    def = this->add("seam_lead_in_overlap", coPercent);
+    def->label = L("Seam lead-in overlap");
+    def->category = L("Quality");
+    def->tooltip = L("How much the start of the outer wall overlaps the inner wall, as a percentage of the outer wall's line width. It falls off to the normal overlap by the seam.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionPercent(50));
+
     def = this->add("seam_tuck_max_percent", coPercent);
     def->label = L("Seam tuck length limit");
     def->category = L("Quality");
